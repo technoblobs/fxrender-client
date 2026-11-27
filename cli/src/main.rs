@@ -46,7 +46,7 @@ enum Command {
     /// Upload a .blend/.zip file and register it (does not render it).
     Upload {
         file: PathBuf,
-        /// Keep it on the shelf like a web upload (30 days after its last
+        /// Keep it on the shelf like a web upload (10 days after its last
         /// render). Without --keep the upload is temporary: not listed, and
         /// deleted 24 hours after the last render that used it finishes.
         #[arg(long)]
@@ -99,9 +99,9 @@ enum Command {
         /// Stream logs until the job reaches a terminal status.
         #[arg(long)]
         follow: bool,
-        /// Keep the uploaded source on the shelf (30 days after its last
+        /// Keep the uploaded source on the shelf (10 days after its last
         /// render) instead of the default temporary upload, which is deleted
-        /// 24 hours after its last render finishes. Render output is kept 30
+        /// 24 hours after its last render finishes. Render output is kept 10
         /// days from job creation either way. No effect when `source` is
         /// already an asset id.
         #[arg(long)]

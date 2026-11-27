@@ -312,7 +312,7 @@ The desktop app is **not** an MCP server (MCP is a stdio process, not a window).
 fxr mcp
 ```
 
-Same login as this app. See [`../cli/README.md`](../cli/README.md) §9 for Cursor / Claude Desktop config.
+Same login as this app. See [`../cli/README.md`](../cli/README.md) §9 for Cursor, Claude, and Grok config.
 
 ---
 

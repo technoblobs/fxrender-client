@@ -390,11 +390,11 @@ You ran `./target/release/fxr` from `cli/`. Use `../target/release/fxr` or build
 
 ---
 
-## 9. MCP (agents / Cursor / Claude Desktop)
+## 9. MCP (Cursor / Claude / Grok)
 
-`fxr mcp` is a local Model Context Protocol server on stdio. The agent must be able to read a `.blend` on disk and write frames to a folder.
+`fxr mcp` is a local Model Context Protocol server on stdio. The assistant must be able to read a `.blend` on disk and write frames to a folder.
 
-Claude Desktop and Claude Code setup, including the config files and a first prompt: **[claude-mcp.md](claude-mcp.md)**.
+Claude Desktop, Claude Code, and Grok setup, including the config files and a first prompt: **[claude-mcp.md](claude-mcp.md)**.
 
 Same login as the CLI and desktop app (`fxr login`, or env `FXRENDER_TOKEN`). Do not pass the token as a tool argument.
 
@@ -455,6 +455,24 @@ If you prefer not to use the keychain, set `"env": { "FXRENDER_TOKEN": "fxr_live
 ```
 
 Restart the host after saving. You should see tools named `render_file`, `job_status`, `download_job`.
+
+### Claude Code
+
+```bash
+claude mcp add --transport stdio --scope user fxrender -- /absolute/path/to/fxr mcp
+claude mcp list
+```
+
+### Grok
+
+Grok also reads a Claude Code user server. Add it directly when `grok mcp list` does not show `fxrender`:
+
+```bash
+grok mcp add --scope user fxrender -- /absolute/path/to/fxr mcp
+grok mcp doctor fxrender
+```
+
+Full steps, including a token in the config: **[claude-mcp.md](claude-mcp.md)**.
 
 ### Env overrides
 
