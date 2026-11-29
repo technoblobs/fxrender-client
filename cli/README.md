@@ -20,9 +20,9 @@ The CLI and the [desktop app](../gui/README.md) share the same login. Sign in wi
 Tokens are not created by this CLI. Create them on the website:
 
 1. Open [https://fxrender.com](https://fxrender.com) and sign in.
-2. Go to your account’s **API Tokens** page.
-3. Create a token. Copy it immediately — it is shown **once**.
-4. It looks like `fxr_live_…`. Treat it like a password.
+2. Open [API tokens](https://fxrender.com/app/profile) on your profile.
+3. Choose **New token**, name it, then **Create token**. Copy it immediately — it is shown **once**.
+4. It looks like `fxr_live_…`. Treat it like a password. An account can have two active tokens.
 
 If you lose it, revoke it on the site and create a new one. Then run `fxr login` again.
 
@@ -437,7 +437,7 @@ Add to Cursor MCP settings (absolute path to **your** `fxr` binary):
 }
 ```
 
-If you prefer not to use the keychain, set `"env": { "FXRENDER_TOKEN": "fxr_live_..." }`. Create that token on [https://fxrender.com](https://fxrender.com) → API Tokens.
+If you prefer not to use the keychain, set `"env": { "FXRENDER_TOKEN": "fxr_live_..." }` to the token from [API tokens](https://fxrender.com/app/profile).
 
 ### Claude Desktop
 

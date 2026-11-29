@@ -4,11 +4,52 @@
 
 Source: [https://github.com/technoblobs/fxrender-client](https://github.com/technoblobs/fxrender-client)
 
-The server uses the same login as the `fxr` command. Create the token at [https://fxrender.com](https://fxrender.com) → API Tokens. It is shown once.
+The server uses the same login as the `fxr` command. Create that token first. It is shown once.
 
-## 1. Build and sign in
+## 1. Create an API token
 
-From the repository root:
+1. Sign in at [https://fxrender.com](https://fxrender.com).
+2. Open [API tokens](https://fxrender.com/app/profile) on your profile.
+3. Choose **New token**. Name it so you can tell it apart later, for example `claude-mcp`. Leave **Expires** on **Never**, or pick 30 days, 90 days, or 1 year.
+4. Choose **Create token**.
+5. Copy the value. It starts with `fxr_live_`. The page will not show it again. If you lose it, revoke that row and create another. An account can have two active tokens.
+
+Use the copied value in one of these ways:
+
+- Run `fxr login` in the next step and paste it when asked. The CLI stores it in the system keychain. Claude Desktop, Claude Code, and Grok then pick it up with no token in their config.
+- Or skip the keychain and set `FXRENDER_TOKEN` to that same value in the MCP config in section 3, 4, or 5. Do not pass the token on the `claude mcp add` or `grok mcp add` command line. It would be stored in the shell history.
+
+## 2. Download `fxr` and sign in
+
+Download the latest build from the [releases page](https://github.com/technoblobs/fxrender-client/releases/latest). Pick the archive for your machine:
+
+| Machine | Archive | Binary inside |
+|---|---|---|
+| Mac, Apple silicon | `fxr-macos-aarch64.tar.gz` | `fxr-macos-aarch64/fxr` |
+| Mac, Intel | `fxr-macos-x86_64.tar.gz` | `fxr-macos-x86_64/fxr` |
+| Linux x86_64 | `fxr-linux-x86_64.tar.gz` | `fxr-linux-x86_64/fxr` |
+| Windows x86_64 | `fxr-windows-x86_64.tar.gz` | `fxr-windows-x86_64/fxr.exe` |
+
+Unpack it, then sign in with the token from step 1. On a Mac with Apple silicon:
+
+```bash
+curl -L -o fxr-macos-aarch64.tar.gz \
+  https://github.com/technoblobs/fxrender-client/releases/latest/download/fxr-macos-aarch64.tar.gz
+tar -xzf fxr-macos-aarch64.tar.gz
+chmod +x fxr-macos-aarch64/fxr
+./fxr-macos-aarch64/fxr login
+./fxr-macos-aarch64/fxr whoami
+```
+
+Use the matching archive name on Linux. On Windows, unpack `fxr-windows-x86_64.tar.gz` and run `fxr-windows-x86_64\fxr.exe login`.
+
+`whoami` must print your account before you continue. Paste the token from step 1 at the login prompt. If the keychain prompt fails, skip `fxr login` and put that same token in `FXRENDER_TOKEN` in the client config below.
+
+The path you give Claude, Claude Code, or Grok is the unpacked `fxr` (or `fxr.exe`), not a folder. For the example above that is the absolute path of `fxr-macos-aarch64/fxr`.
+
+### Optional: build from source
+
+You do not need Rust for the release binary. To compile it yourself, from a clone of the repository:
 
 ```bash
 git clone https://github.com/technoblobs/fxrender-client.git
@@ -18,11 +59,9 @@ cargo build -p fxr --release
 ./target/release/fxr whoami
 ```
 
-The binary you will point Claude at is `fxrender-client/target/release/fxr`. On Windows it is `target\release\fxr.exe`.
+That binary is `fxrender-client/target/release/fxr`. On Windows it is `target\release\fxr.exe`. Point the MCP config at that path instead of the downloaded one.
 
-`whoami` must print your account before you continue. If the keychain prompt fails, skip `fxr login` and put `FXRENDER_TOKEN` in the client config in the next step instead.
-
-## 2. Claude Desktop
+## 3. Claude Desktop
 
 Quit Claude Desktop completely, then edit the config file:
 
@@ -32,13 +71,13 @@ Quit Claude Desktop completely, then edit the config file:
 | Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
 | Linux | `~/.config/Claude/claude_desktop_config.json` |
 
-Create the file if it does not exist. Merge this into any `mcpServers` you already have. Use the absolute path of the binary you just built:
+Create the file if it does not exist. Merge this into any `mcpServers` you already have. Use the absolute path of the `fxr` binary from step 2:
 
 ```json
 {
   "mcpServers": {
     "fxrender": {
-      "command": "/absolute/path/to/fxrender-client/target/release/fxr",
+      "command": "/absolute/path/to/fxr",
       "args": ["mcp"]
     }
   }
@@ -51,7 +90,7 @@ If Claude cannot read the macOS keychain (common when the app is opened from the
 {
   "mcpServers": {
     "fxrender": {
-      "command": "/absolute/path/to/fxrender-client/target/release/fxr",
+      "command": "/absolute/path/to/fxr",
       "args": ["mcp"],
       "env": {
         "FXRENDER_TOKEN": "fxr_live_..."
@@ -69,12 +108,12 @@ Open Claude Desktop again. In a new chat, the tools menu should list `fxrender`.
 Use the fxrender tools. Call whoami and tell me the remaining GPU time. Do not render anything.
 ```
 
-## 3. Claude Code
+## 4. Claude Code
 
 In a terminal, from any directory:
 
 ```bash
-claude mcp add --transport stdio --scope user fxrender -- /absolute/path/to/fxrender-client/target/release/fxr mcp
+claude mcp add --transport stdio --scope user fxrender -- /absolute/path/to/fxr mcp
 ```
 
 `--scope user` makes it available in every project. Omit it to add the server only to the current project (`.mcp.json`).
@@ -93,7 +132,7 @@ To pass a token without the keychain, add the server from a project `.mcp.json` 
 {
   "mcpServers": {
     "fxrender": {
-      "command": "/absolute/path/to/fxrender-client/target/release/fxr",
+      "command": "/absolute/path/to/fxr",
       "args": ["mcp"],
       "env": {
         "FXRENDER_TOKEN": "fxr_live_..."
@@ -105,7 +144,7 @@ To pass a token without the keychain, add the server from a project `.mcp.json` 
 
 Keep that file out of git if it contains the token.
 
-## 4. Grok
+## 5. Grok
 
 Grok reads Claude Code's user MCP config. If `claude mcp list` already shows `fxrender`, open Grok and run:
 
@@ -116,7 +155,7 @@ grok mcp list
 When `fxrender` is missing, add it for every project:
 
 ```bash
-grok mcp add --scope user fxrender -- /absolute/path/to/fxrender-client/target/release/fxr mcp
+grok mcp add --scope user fxrender -- /absolute/path/to/fxr mcp
 ```
 
 That writes `~/.grok/config.toml` (`%USERPROFILE%\.grok\config.toml` on Windows). Omit `--scope user` only when you want the server in the current project's `.grok/config.toml`.
@@ -133,7 +172,7 @@ If Grok cannot read the keychain, add the token in that same file. Do not pass i
 
 ```toml
 [mcp_servers.fxrender]
-command = "/absolute/path/to/fxrender-client/target/release/fxr"
+command = "/absolute/path/to/fxr"
 args = ["mcp"]
 
 [mcp_servers.fxrender.env]
@@ -142,7 +181,7 @@ FXRENDER_TOKEN = "fxr_live_..."
 
 Do not commit a project `.grok/config.toml` that contains the token.
 
-## 5. Ask it to render
+## 6. Ask it to render
 
 Give the assistant a path on this machine and a folder for the frames. It cannot render a file that exists only in the chat.
 
