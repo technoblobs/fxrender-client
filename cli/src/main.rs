@@ -86,7 +86,7 @@ enum Command {
         samples: i64,
         #[arg(long, default_value = "cycles")]
         engine: String,
-        /// `4.2`, `4.5`, `5.0`, `5.3`, `5.3-alpha`, or `auto` (read the file header).
+        /// `4.2`, `4.5`, `5.0`, `5.3`, or `auto` (read the file header).
         #[arg(long, default_value = "auto", visible_alias = "blender-version")]
         blender: String,
         #[arg(long, default_value = "exr")]

@@ -1,4 +1,4 @@
-//! Blender versions the public API accepts: 4.2, 4.5, 5.0, 5.3, and 5.3-alpha.
+//! Blender versions the public API accepts: 4.2, 4.5, 5.0, and 5.3.
 
 use std::fs::File;
 use std::io::Read;
@@ -6,13 +6,14 @@ use std::path::Path;
 
 /// Turn a user string into an API `blender_version`.
 ///
-/// Accepts `4.2`, `4.5`, `5.0`, `5.3`, `5.3-alpha`, and a leading `blender-`.
+/// Accepts `4.2`, `4.5`, `5.0`, `5.3`, and a leading `blender-`.
+/// `5.3-alpha` is refused. The farm no longer runs that daily build.
 pub fn normalize_blender_version(raw: &str) -> Result<String, String> {
     let s = raw.trim().to_ascii_lowercase();
     let s = s.strip_prefix("blender-").unwrap_or(&s);
     let s = s.strip_prefix("blender").unwrap_or(s).trim_start_matches(['-', ' ']);
     if s.contains("5.3") && s.contains("alpha") {
-        return Ok("5.3-alpha".into());
+        return Err("Blender 5.3 Alpha is no longer available. Use 5.3.".into());
     }
     match s {
         "4.2" | "4.2lts" | "4.2-lts" => Ok("4.2".into()),
@@ -21,7 +22,7 @@ pub fn normalize_blender_version(raw: &str) -> Result<String, String> {
         "5.3" | "5.3.0" => Ok("5.3".into()),
         "auto" => Ok("auto".into()),
         other => Err(format!(
-            "unknown Blender version `{other}` — use 4.2, 4.5, 5.0, 5.3, 5.3-alpha, or auto"
+            "unknown Blender version `{other}` — use 4.2, 4.5, 5.0, 5.3, or auto"
         )),
     }
 }
@@ -30,9 +31,7 @@ pub fn normalize_blender_version(raw: &str) -> Result<String, String> {
 /// stay on 4.5, which is what the API uses when a client omits the field.
 pub fn blender_version_from_saved(saved: Option<&str>) -> String {
     let s = saved.unwrap_or("").trim().to_ascii_lowercase();
-    if s.contains("5.3") && s.contains("alpha") {
-        "5.3-alpha".into()
-    } else if s.contains("5.3") {
+    if s.contains("5.3") {
         "5.3".into()
     } else if s.starts_with("5.0") || s == "5" {
         "5.0".into()
@@ -87,7 +86,7 @@ mod tests {
     fn aliases() {
         assert_eq!(normalize_blender_version("5.3").unwrap(), "5.3");
         assert_eq!(normalize_blender_version("5.3.0").unwrap(), "5.3");
-        assert_eq!(normalize_blender_version("blender-5.3-alpha").unwrap(), "5.3-alpha");
+        assert!(normalize_blender_version("blender-5.3-alpha").is_err());
         assert_eq!(normalize_blender_version("4.5").unwrap(), "4.5");
         assert_eq!(normalize_blender_version("5.0").unwrap(), "5.0");
         assert!(normalize_blender_version("2.93").is_err());
@@ -108,7 +107,7 @@ mod tests {
 
     #[test]
     fn saved_string() {
-        assert_eq!(blender_version_from_saved(Some("5.3.0 Alpha")), "5.3-alpha");
+        assert_eq!(blender_version_from_saved(Some("5.3.0 Alpha")), "5.3");
         assert_eq!(blender_version_from_saved(Some("5.3.0")), "5.3");
         assert_eq!(blender_version_from_saved(Some("4.2")), "4.2");
         assert_eq!(blender_version_from_saved(None), "4.5");

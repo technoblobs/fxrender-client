@@ -107,6 +107,15 @@ impl Default for RenderSpec {
 fn default_blender() -> String {
     "4.5".into()
 }
+
+/// A saved watch setting from when 5.3 Alpha was offered renders on stable 5.3.
+fn without_alpha(version: &str) -> String {
+    if version.eq_ignore_ascii_case("5.3-alpha") {
+        "5.3".into()
+    } else {
+        version.to_string()
+    }
+}
 fn default_engine() -> String {
     "cycles".into()
 }
@@ -160,7 +169,7 @@ pub struct RenderSpecOverride {
 impl RenderSpecOverride {
     pub fn apply(&self, spec: &mut RenderSpec) {
         if let Some(v) = self.blender_version.clone() {
-            spec.blender_version = v;
+            spec.blender_version = without_alpha(&v);
         }
         if let Some(v) = self.engine.clone() {
             spec.engine = v;
@@ -635,6 +644,7 @@ pub fn location_settings(folder: &WatchFolder, relative: &str) -> Result<Locatio
     let exists = path.is_file();
 
     let mut spec = folder.spec.clone();
+    spec.blender_version = without_alpha(&spec.blender_version);
     let mut inherited_from: Option<String> = None;
     // Root → this folder, same order as resolve_spec.
     let mut chain = Vec::new();
@@ -774,6 +784,7 @@ pub fn file_meta(path: &Path) -> Option<(u64, i64)> {
 /// to the .blend's directory. Closest file wins.
 pub fn resolve_spec(folder: &WatchFolder, blend_path: &Path) -> (RenderSpec, String) {
     let mut spec = folder.spec.clone();
+    spec.blender_version = without_alpha(&spec.blender_version);
     let mut source = "ui".to_string();
     if !folder.prefer_settings_json {
         return (spec, source);

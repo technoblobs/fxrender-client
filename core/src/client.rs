@@ -7,7 +7,7 @@ use crate::models::*;
 
 pub const DEFAULT_BASE_URL: &str = "https://api.fxrender.com/v1";
 
-/// `User-Agent` sent on every API call, for example `fxr/0.1.0`.
+/// `User-Agent` sent on every API call, for example `fxr/1.0.0`.
 /// Nginx already stores this header, so a release can be counted from the access log.
 pub fn user_agent(product: &str) -> String {
     let name = if product.trim().is_empty() { "fxrender" } else { product.trim() };
