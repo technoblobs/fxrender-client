@@ -1023,7 +1023,7 @@ pub async fn run_item(
     let asset_id = uploaded.asset.id;
 
     progress(RunProgress::Inspecting { asset_id });
-    let asset = wait_for_asset(client, asset_id).await?;
+    let asset = client.wait_for_asset(asset_id).await?;
 
     let (frame_start, frame_end) = if spec.use_scene_frames {
         let start = asset.frame_start.unwrap_or(1);
@@ -1072,31 +1072,6 @@ fn output_dir_for(output_root: &Path, relative: &str) -> PathBuf {
     let rel = Path::new(relative);
     let stem = rel.with_extension("");
     output_root.join(stem)
-}
-
-async fn wait_for_asset(client: &Client, asset_id: Uuid) -> Result<crate::models::Asset> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
-    loop {
-        let asset = client.get_asset(asset_id).await?;
-        match asset.status.as_str() {
-            "ready" | "warning" => return Ok(asset),
-            "unreadable" | "failed" => {
-                let msg = asset
-                    .inspect_message
-                    .unwrap_or_else(|| format!("asset {}", asset.status));
-                return Err(Error::Other(msg));
-            }
-            _ => {
-                if tokio::time::Instant::now() > deadline {
-                    return Err(Error::Other(
-                        "timed out waiting for scene inspect — is the inspect worker running?"
-                            .into(),
-                    ));
-                }
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
-        }
-    }
 }
 
 async fn wait_for_job(client: &Client, job_id: Uuid) -> Result<()> {

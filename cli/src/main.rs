@@ -527,6 +527,13 @@ async fn cmd_render(
         }
     };
 
+    // The camera list is written by inspect. Creating the job before that
+    // finishes is rejected as "no camera" even when the file has one.
+    if !json {
+        println!("checking the file…");
+    }
+    client.wait_for_asset(asset_id).await?;
+
     let blender_version = resolve_blender(client, &blender, &source).await?;
     let req = JobCreate {
         asset_id: Some(asset_id),

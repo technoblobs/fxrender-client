@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use futures_util::{Stream, StreamExt};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -6,6 +8,23 @@ use crate::error::{detail_from_body, Error, Result};
 use crate::models::*;
 
 pub const DEFAULT_BASE_URL: &str = "https://api.fxrender.com/v1";
+
+/// How long to wait for scene inspect before giving up.
+/// A large file can spend minutes downloading, and the Blender probe itself
+/// runs for up to five minutes. `create_job` must not run before this
+/// finishes: an empty camera list is also what the API returns while the
+/// report is still missing.
+pub const INSPECT_WAIT: Duration = Duration::from_secs(15 * 60);
+
+/// `Some(true)` once inspect finished and a job may be created.
+/// `Some(false)` when the file cannot be read. `None` while it is still queued.
+pub fn inspect_settled(status: &str) -> Option<bool> {
+    match status {
+        "ready" | "warning" => Some(true),
+        "unreadable" | "failed" => Some(false),
+        _ => None,
+    }
+}
 
 /// `User-Agent` sent on every API call, for example `fxr/1.0.0`.
 /// Nginx already stores this header, so a release can be counted from the access log.
@@ -192,6 +211,33 @@ impl Client {
     pub async fn get_asset(&self, asset_id: Uuid) -> Result<Asset> {
         self.send(self.http.get(self.url(&format!("/assets/{asset_id}"))))
             .await
+    }
+
+    /// Poll until inspect finishes. A file that is already `ready` or
+    /// `warning` returns on the first check.
+    pub async fn wait_for_asset(&self, asset_id: Uuid) -> Result<Asset> {
+        let deadline = tokio::time::Instant::now() + INSPECT_WAIT;
+        loop {
+            let asset = self.get_asset(asset_id).await?;
+            match inspect_settled(&asset.status) {
+                Some(true) => return Ok(asset),
+                Some(false) => {
+                    let msg = asset
+                        .inspect_message
+                        .unwrap_or_else(|| format!("asset {}", asset.status));
+                    return Err(Error::Other(msg));
+                }
+                None => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(Error::Other(format!(
+                            "timed out waiting for scene inspect (status={}). Try again in a moment.",
+                            asset.status
+                        )));
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            }
+        }
     }
 
     pub async fn asset_jobs(&self, asset_id: Uuid) -> Result<JobList> {
@@ -387,7 +433,7 @@ fn parse_sse_block(block: &str) -> Option<LogEvent> {
 
 #[cfg(test)]
 mod tests {
-    use super::user_agent;
+    use super::{inspect_settled, user_agent};
 
     #[test]
     fn user_agent_carries_the_crate_version() {
@@ -395,5 +441,15 @@ mod tests {
         assert!(agent.starts_with("fxr/"));
         assert!(agent.ends_with(env!("CARGO_PKG_VERSION")));
         assert_eq!(user_agent("  "), format!("fxrender/{}", env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn inspect_settled_waits_until_the_report_exists() {
+        assert_eq!(inspect_settled("queued"), None);
+        assert_eq!(inspect_settled("inspecting"), None);
+        assert_eq!(inspect_settled("ready"), Some(true));
+        assert_eq!(inspect_settled("warning"), Some(true));
+        assert_eq!(inspect_settled("unreadable"), Some(false));
+        assert_eq!(inspect_settled("failed"), Some(false));
     }
 }

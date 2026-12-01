@@ -5,7 +5,6 @@
 //! `download_job`. Do not block the MCP session on a GPU render.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use fxrender_core::models::{EstimateRequest, JobCreate, JobFile, MovieRequest};
 use fxrender_core::store;
@@ -32,7 +31,6 @@ Renders spend GPU time on the user's account — check whoami remaining_seconds 
 Do not pass the API token as a tool argument.";
 
 const MAX_FRAME_SPAN: i64 = 10_000;
-const INSPECT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Clone)]
 pub struct FxrenderMcp {
@@ -76,7 +74,7 @@ impl FxrenderMcp {
         let mut frame_start = p.frame_start.unwrap_or(1);
         let mut frame_end = p.frame_end.unwrap_or(frame_start);
         if p.frame_start.is_none() || p.frame_end.is_none() {
-            if let Ok(asset) = wait_for_asset(&client, asset_id).await {
+            if let Ok(asset) = client.wait_for_asset(asset_id).await {
                 if p.frame_start.is_none() {
                     frame_start = asset.frame_start.unwrap_or(1);
                 }
@@ -121,7 +119,7 @@ impl FxrenderMcp {
         let (asset_id, reused, filename) =
             resolve_asset_full(&client, p.path.as_deref(), p.asset_id.as_deref(), p.keep.unwrap_or(false))
                 .await?;
-        let asset = wait_for_asset(&client, asset_id).await?;
+        let asset = client.wait_for_asset(asset_id).await.map_err(err)?;
         let frame_start = p
             .frame_start
             .or(asset.frame_start)
@@ -518,30 +516,6 @@ async fn resolve_asset_full(
         .await
         .map_err(err)?;
     Ok((uploaded.asset.id, uploaded.reused, Some(filename)))
-}
-
-async fn wait_for_asset(client: &Client, asset_id: Uuid) -> Result<fxrender_core::models::Asset, String> {
-    let deadline = tokio::time::Instant::now() + INSPECT_TIMEOUT;
-    loop {
-        let asset = client.get_asset(asset_id).await.map_err(err)?;
-        match asset.status.as_str() {
-            "ready" | "warning" => return Ok(asset),
-            "unreadable" | "failed" => {
-                return Err(asset
-                    .inspect_message
-                    .unwrap_or_else(|| format!("asset {}", asset.status)));
-            }
-            _ => {
-                if tokio::time::Instant::now() > deadline {
-                    return Err(format!(
-                        "timed out waiting for inspect on {asset_id} (status={})",
-                        asset.status
-                    ));
-                }
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
-        }
-    }
 }
 
 fn check_frame_span(start: i64, end: i64) -> Result<(), String> {
