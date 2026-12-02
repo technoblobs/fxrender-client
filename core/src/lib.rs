@@ -16,12 +16,17 @@
 //! # }
 //! ```
 
+pub mod batch;
 pub mod blender;
 mod client;
 mod error;
+pub mod files;
 pub mod models;
 pub mod store;
 pub mod watch;
 
-pub use client::{user_agent, Client, LogEvent, UploadedAsset, DEFAULT_BASE_URL};
+pub use client::{
+    is_terminal_status, user_agent, Client, JobWait, LogEvent, UploadedAsset, DEFAULT_BASE_URL,
+    MAX_RATE_LIMIT_RETRIES,
+};
 pub use error::{Error, Result};

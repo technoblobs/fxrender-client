@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
@@ -8,6 +9,27 @@ use crate::error::{detail_from_body, Error, Result};
 use crate::models::*;
 
 pub const DEFAULT_BASE_URL: &str = "https://api.fxrender.com/v1";
+
+/// How many times a `429` is retried before the error is returned.
+pub const MAX_RATE_LIMIT_RETRIES: u32 = 5;
+
+/// Longest single wait honoured from a `Retry-After` header.
+const MAX_RETRY_AFTER_SECS: u64 = 120;
+
+/// Seconds to wait after a `429`, from `Retry-After` (default 5, capped).
+fn retry_after_seconds(headers: &reqwest::header::HeaderMap) -> u64 {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(5)
+        .clamp(1, MAX_RETRY_AFTER_SECS)
+}
+
+/// Job statuses after which nothing more will happen to the job.
+pub fn is_terminal_status(status: &str) -> bool {
+    matches!(status, "completed" | "failed" | "cancelled" | "insufficient_quota")
+}
 
 /// How long to wait for scene inspect before giving up.
 /// A large file can spend minutes downloading, and the Blender probe itself
@@ -86,11 +108,36 @@ impl Client {
         format!("{}{}", self.base_url, path)
     }
 
+    /// Send an authenticated request. A `429` is retried after the server's
+    /// `Retry-After` (capped), up to [`MAX_RATE_LIMIT_RETRIES`] times, so a
+    /// batch that briefly exceeds the write limit slows down instead of failing.
+    async fn send_raw(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        let req = req.bearer_auth(&self.token);
+        let mut attempt = 0u32;
+        loop {
+            // `try_clone` only fails for streaming bodies, which this client never sends;
+            // if it ever does, send once without retry.
+            let Some(this_try) = req.try_clone() else {
+                return Ok(req.send().await?);
+            };
+            let resp = this_try.send().await?;
+            if resp.status().as_u16() != 429 || attempt >= MAX_RATE_LIMIT_RETRIES {
+                return Ok(resp);
+            }
+            attempt += 1;
+            let wait = retry_after_seconds(resp.headers());
+            eprintln!(
+                "[fxrender-core] rate limited — waiting {wait}s before retry {attempt}/{MAX_RATE_LIMIT_RETRIES}"
+            );
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+        }
+    }
+
     async fn send<T: for<'de> serde::Deserialize<'de>>(
         &self,
         req: reqwest::RequestBuilder,
     ) -> Result<T> {
-        let resp = req.bearer_auth(&self.token).send().await?;
+        let resp = self.send_raw(req).await?;
         let status = resp.status();
         let url = resp.url().to_string();
         let body = resp.text().await?;
@@ -109,7 +156,7 @@ impl Client {
     }
 
     async fn send_unit(&self, req: reqwest::RequestBuilder) -> Result<()> {
-        let resp = req.bearer_auth(&self.token).send().await?;
+        let resp = self.send_raw(req).await?;
         let status = resp.status();
         let url = resp.url().to_string();
         if status.is_success() {
@@ -179,6 +226,70 @@ impl Client {
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
         Err(Error::Api { status, detail: body })
+    }
+
+    /// Stream a signed `download_url` to `dest` without holding the file in
+    /// memory. Writes to `dest` + `.part` and renames on success, so an
+    /// interrupted download never leaves a file that looks finished. Returns
+    /// the number of bytes written. When `expected_size` is given, a short
+    /// or long download is an error.
+    pub async fn download_to_file(
+        &self,
+        url: &str,
+        dest: &Path,
+        expected_size: Option<u64>,
+    ) -> Result<u64> {
+        use tokio::io::AsyncWriteExt;
+
+        let resp = self.http.get(url).send().await?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(Error::Api { status, detail: body });
+        }
+        let mut part = dest.as_os_str().to_owned();
+        part.push(".part");
+        let part = std::path::PathBuf::from(part);
+
+        let result: Result<u64> = async {
+            let mut file = tokio::fs::File::create(&part)
+                .await
+                .map_err(|e| Error::Other(format!("creating {}: {e}", part.display())))?;
+            let mut written = 0u64;
+            let mut stream = resp.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk?;
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|e| Error::Other(format!("writing {}: {e}", part.display())))?;
+                written += chunk.len() as u64;
+            }
+            file.flush()
+                .await
+                .map_err(|e| Error::Other(format!("writing {}: {e}", part.display())))?;
+            if let Some(want) = expected_size {
+                if written != want {
+                    return Err(Error::Other(format!(
+                        "incomplete download: got {written} bytes, expected {want}"
+                    )));
+                }
+            }
+            Ok(written)
+        }
+        .await;
+
+        match result {
+            Ok(written) => {
+                tokio::fs::rename(&part, dest)
+                    .await
+                    .map_err(|e| Error::Other(format!("renaming to {}: {e}", dest.display())))?;
+                Ok(written)
+            }
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&part).await;
+                Err(e)
+            }
+        }
     }
 
     pub async fn register_asset(&self, req: &AssetCompleteRequest) -> Result<Asset> {
@@ -311,6 +422,45 @@ impl Client {
             .await
     }
 
+    /// Poll a job until it reaches a terminal status or `timeout` passes
+    /// (`None` = wait indefinitely). `on_update` is called after every poll.
+    /// A few consecutive network errors are tolerated, since a render can run
+    /// for hours and a dropped connection shouldn't lose the wait.
+    pub async fn wait_for_job(
+        &self,
+        job_id: Uuid,
+        interval: Duration,
+        timeout: Option<Duration>,
+        mut on_update: impl FnMut(&JobDetail),
+    ) -> Result<JobWait> {
+        const MAX_POLL_ERRORS: u32 = 5;
+        let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
+        let mut errors = 0u32;
+        loop {
+            match self.get_job(job_id).await {
+                Ok(detail) => {
+                    errors = 0;
+                    on_update(&detail);
+                    if is_terminal_status(&detail.job.status) {
+                        return Ok(JobWait::Finished(detail));
+                    }
+                    if let Some(d) = deadline {
+                        if tokio::time::Instant::now() + interval > d {
+                            return Ok(JobWait::TimedOut(detail));
+                        }
+                    }
+                }
+                // Real answers from the API (404, 403, ...) are final; only network trouble is retried.
+                Err(Error::Http(e)) if errors + 1 < MAX_POLL_ERRORS => {
+                    errors += 1;
+                    eprintln!("[fxrender-core] poll failed ({e}); retrying");
+                }
+                Err(e) => return Err(e),
+            }
+            tokio::time::sleep(interval).await;
+        }
+    }
+
     pub async fn cancel_job(&self, job_id: Uuid) -> Result<Job> {
         self.send(self.http.post(self.url(&format!("/jobs/{job_id}/cancel"))))
             .await
@@ -379,6 +529,15 @@ fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Outcome of [`Client::wait_for_job`].
+#[derive(Debug, Clone)]
+pub enum JobWait {
+    /// The job reached a terminal status (`completed`, `failed`, ...).
+    Finished(JobDetail),
+    /// The timeout passed first. The job is still running on the farm.
+    TimedOut(JobDetail),
+}
+
 #[derive(Debug, Clone)]
 pub enum LogEvent {
     Backlog(Vec<LogLine>),
@@ -433,7 +592,32 @@ fn parse_sse_block(block: &str) -> Option<LogEvent> {
 
 #[cfg(test)]
 mod tests {
-    use super::{inspect_settled, user_agent};
+    use super::{inspect_settled, is_terminal_status, retry_after_seconds, user_agent};
+    use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
+
+    #[test]
+    fn terminal_statuses() {
+        for s in ["completed", "failed", "cancelled", "insufficient_quota"] {
+            assert!(is_terminal_status(s), "{s}");
+        }
+        for s in ["queued", "provisioning", "downloading", "rendering", "converting", "uploading"] {
+            assert!(!is_terminal_status(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn retry_after_is_read_and_bounded() {
+        let mut h = HeaderMap::new();
+        assert_eq!(retry_after_seconds(&h), 5);
+        h.insert(RETRY_AFTER, HeaderValue::from_static("42"));
+        assert_eq!(retry_after_seconds(&h), 42);
+        h.insert(RETRY_AFTER, HeaderValue::from_static("99999"));
+        assert_eq!(retry_after_seconds(&h), 120);
+        h.insert(RETRY_AFTER, HeaderValue::from_static("0"));
+        assert_eq!(retry_after_seconds(&h), 1);
+        h.insert(RETRY_AFTER, HeaderValue::from_static("soon"));
+        assert_eq!(retry_after_seconds(&h), 5);
+    }
 
     #[test]
     fn user_agent_carries_the_crate_version() {

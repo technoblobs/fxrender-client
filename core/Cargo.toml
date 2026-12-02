@@ -19,3 +19,5 @@ bytes.workspace = true
 keyring.workspace = true
 dirs.workspace = true
 sha2.workspace = true
+toml.workspace = true
+ruzstd = "0.9.1"

@@ -43,6 +43,8 @@ fxr render shot.blend --frame-start 1 --frame-end 10 --follow
 fxr jobs files <job-id> --download ./out
 ```
 
+For scripts: `--json` prints one clean JSON document, `--quiet` prints only the id, and `fxr jobs wait <id> --download ./out` blocks until the job is done and exits non-zero if it failed. To submit many files at once, `fxr batch submit manifest.toml`. See [cli/README.md](cli/README.md) §7 and §7b.
+
 In the desktop app: **Watch** → **Add folder** → drop a `.blend` → frames land in the output directory you chose.
 
 For Cursor, Claude Desktop, Claude Code, and Grok: `fxr mcp` — local MCP, same login. See [cli/README.md](cli/README.md) §9.

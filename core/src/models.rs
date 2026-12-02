@@ -411,9 +411,62 @@ pub struct EstimateResponse {
     pub shortfall_seconds: Option<i64>,
 }
 
+/// Scheduler internals that a customer has no use for: which machine ran a
+/// job, how the farm split it up, and how many workers it has. The server
+/// already blanks some of these, but sends the rest as numbers; clients
+/// shouldn't print any of them.
+const INTERNAL_KEYS: &[&str] = &[
+    "worker_id",
+    "provider",
+    "gpu_name",
+    "hourly_rate",
+    "busy_workers",
+    "workers",
+    "chunks",
+    "chunks_queued",
+    "chunks_active",
+    "chunks_total",
+    "chunks_done",
+    "gpu_count",
+    "requeue_count",
+];
+
+/// Remove [`INTERNAL_KEYS`] from a JSON value, at any depth (so job lists and
+/// job details are covered too). Used on everything the CLI prints as JSON.
+pub fn strip_internal(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.retain(|k, _| !INTERNAL_KEYS.contains(&k.as_str()));
+            map.values_mut().for_each(strip_internal);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(strip_internal),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn internal_fields_are_stripped_at_every_depth() {
+        let mut v = serde_json::json!({
+            "id": "j1", "status": "rendering", "worker_id": null, "provider": "x",
+            "gpu_name": "g", "chunks_queued": 1, "chunks_active": 2,
+            "progress": {"frames_done": 3, "frames_total": 9, "workers": 4,
+                         "chunks_total": 5, "chunks_done": 1, "chunks_active": 2, "eta_seconds": 60},
+            "chunks": [{"id": "c", "gpu_count": 1, "requeue_count": 0}],
+            "estimate": {"seconds": 10, "chunks": 3, "hourly_usd": 1.0},
+            "items": [{"id": "j2", "worker_id": "w", "billed_seconds": 7}]
+        });
+        strip_internal(&mut v);
+        assert_eq!(v, serde_json::json!({
+            "id": "j1", "status": "rendering",
+            "progress": {"frames_done": 3, "frames_total": 9, "eta_seconds": 60},
+            "estimate": {"seconds": 10, "hourly_usd": 1.0},
+            "items": [{"id": "j2", "billed_seconds": 7}]
+        }));
+    }
 
     #[test]
     fn job_detail_accepts_api_chunks_array_and_estimate_count() {
